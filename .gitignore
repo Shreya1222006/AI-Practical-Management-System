@@ -1,4 +1,5 @@
 # Ignore local env files
+.env
 libs/shared/.env
 
 node_modules/

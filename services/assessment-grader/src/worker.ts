@@ -61,7 +61,9 @@ export async function handleExecutionCompleted(data: any, evType: string) {
   // fetch submission metadata
   const submissionSvc = process.env.SUBMISSION_SERVICE_URL || config.submissionServiceUrl;
   if (!submissionSvc) throw new Error('SUBMISSION_SERVICE_URL not configured');
-  const submissionResp = await axios.get(`${submissionSvc.replace(/\/$/, '')}/submissions/${submission_id}`);
+  const submissionResp = await axios.get(`${submissionSvc.replace(/\/$/, '')}/submissions/${submission_id}`, {
+    headers: { 'x-assessment-internal-token': process.env.ASSESSMENT_INTERNAL_TOKEN || '' }
+  });
   const submission = submissionResp.data;
 
   const assessmentId = submission.assessment_id;

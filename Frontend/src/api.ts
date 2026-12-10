@@ -47,8 +47,31 @@ export const tokenKey = TOKEN_KEY;
 
 export const api = {
   login: (body: { email: string; password: string }) => post<{ token: string; user: Record<string, unknown> }>('/auth/login', body),
-  register: (body: { email: string; password: string; name?: string; batch_id: string }) => post<{ token: string; user: Record<string, unknown> }>('/auth/register', body),
+  register: (body: { email: string; password: string }) => post<{ token: string; user: Record<string, unknown> }>('/auth/register', body),
+  requestPasswordReset: (email: string) => post<{ message: string }>('/auth/password-reset/request', { email }),
+  resetPassword: (body: { token: string; password: string }) => post<{ message: string }>('/auth/password-reset/confirm', body),
+  completeProfile: (body: { name?: string; batch_id: string }) => request<{ token: string; user: Record<string, unknown> }>('/auth/profile', {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  }),
   me: () => request<Record<string, unknown>>('/auth/me'),
+  listAdminBatches: () => request<import('./types').Batch[]>('/auth/admin/batches'),
+  listTeacherBatches: () => request<import('./types').Batch[]>('/auth/teacher/batches'),
+  listTeachers: () => request<Array<{ id: string; name: string; email: string; institution_id: string; batch_id: string[] }>>('/auth/admin/teachers'),
+  listStudents: () => request<Array<{ id: string; name: string; email: string; institution_id: string; batch_id: string[] }>>('/auth/admin/students'),
+  listPendingUsers: () => request<import('./types').ManagedUser[]>('/auth/admin/pending-users'),
+  promoteUserToTeacher: (id: string, batch_id: string[]) => request<import('./types').ManagedUser>(`/auth/admin/users/${encodeURIComponent(id)}/teacher`, {
+    method: 'PUT',
+    body: JSON.stringify({ batch_id }),
+  }),
+  updateStudentBatch: (id: string, batch_id: string[]) => request<Record<string, unknown>>(`/auth/admin/students/${encodeURIComponent(id)}/batch`, {
+    method: 'PUT',
+    body: JSON.stringify({ batch_id }),
+  }),
+  updateTeacherBatches: (id: string, batch_id: string[]) => request<Record<string, unknown>>(`/auth/admin/teachers/${encodeURIComponent(id)}/batches`, {
+    method: 'PUT',
+    body: JSON.stringify({ batch_id }),
+  }),
   health: () => fetch('/health').then(async (response) => {
     if (!response.ok) throw new Error(`Gateway health check failed (${response.status})`);
     return response.json() as Promise<{ status: string; services: string[] }>;
@@ -57,18 +80,21 @@ export const api = {
   listPracticals: () => request<Record<string, unknown>[]>('/practicals'),
   getPractical: (id: string) => request<Record<string, unknown>>(`/practicals/${encodeURIComponent(id)}`),
   createPractical: (body: Record<string, unknown>) => post<Record<string, unknown>>('/practicals', body),
+  assignPracticalBatches: (id: string, batch_ids: string[]) => post<{ added: number }>(`/practicals/${encodeURIComponent(id)}/batches`, { batch_ids }),
+  deletePractical: (id: string) => request<void>(`/practicals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   listAssessments: () => request<Record<string, unknown>[]>('/assessments'),
   getAssessment: (id: string) => request<Record<string, unknown>>(`/assessments/${encodeURIComponent(id)}`),
   createQuestion: (body: Record<string, unknown>) => post<Record<string, unknown>>('/assessments/questions', body),
   createAssessment: (body: Record<string, unknown>) => post<Record<string, unknown>>('/assessments', body),
+  assignAssessmentBatches: (id: string, batch_ids: string[]) => post<{ added: number }>(`/assessments/${encodeURIComponent(id)}/batches`, { batch_ids }),
+  deleteAssessment: (id: string) => request<void>(`/assessments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   run: (body: Record<string, unknown>) => request<Record<string, unknown>>('/execution/execute?sync=true', {
     method: 'POST',
     body: JSON.stringify({ ...body, sync: true }),
   }),
   submit: (body: Record<string, unknown>) => post<Record<string, unknown>>('/submissions', body),
-  listSubmissions: (submitterId?: string) => request<Record<string, unknown>[]>(
-    submitterId ? `/submissions?submitter_id=${encodeURIComponent(submitterId)}` : '/submissions',
-  ),
+  listSubmissions: () => request<Record<string, unknown>[]>('/submissions'),
+  teacherDashboard: () => request<import('./types').ActivityProgress[]>('/submissions/dashboard'),
   getSubmission: (id: string) => request<Record<string, unknown>>(`/submissions/${encodeURIComponent(id)}`),
 };
 

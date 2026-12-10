@@ -12,7 +12,7 @@ Features
 - Stores practical submissions separately in `practical_submissions`.
 - Replaces the assessment row for an existing `submitter_id` + `assessment_id` + `question_id`; practical attempts are inserted as separate rows.
 - Stores `attachments` and `metadata` as JSONB in Postgres.
-- Publishes `submission.created` events to Redis channel `submissions.events` (if `REDIS_URL` configured).
+- Publishes assessment `submission.created` events to Redis channel `submissions.events` (if `REDIS_URL` configured); practical submissions save the executed output with the submitted code and do not enter the grading pipeline.
 - Simple rate-limiter: 10 submissions per minute per IP (uses Redis when available; otherwise in-memory).
 - Rejects identical practical submissions from the same submitter and practical within 10 seconds.
 

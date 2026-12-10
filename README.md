@@ -161,8 +161,8 @@ Created when a teacher wants LeetCode-style evaluation with test cases. **Auto-g
               ┌────────────────┬───────────────┬───────────┴──────────┐
               ▼                ▼               ▼                      ▼
         ┌──────────┐    ┌────────────┐  ┌────────────┐        ┌────────────┐
-        │ C++ Env  │    │ PostgreSQL │  │ Python/    │        │  MinIO /   │
-        │ (DSA/OOP │    │  (DBMS)    │  │ Jupyter    │        │  S3        │
+        │ C++ Env  │    │ PostgreSQL │  │ Python/    │        │ Supabase   │
+        │ (DSA/OOP │    │  (DBMS)    │  │ Jupyter    │        │ S3 (files) │
         │  /OS)    │    │            │  │ (ML/DL/DS) │        │ (files)    │
         └──────────┘    └────────────┘  └────────────┘        └────────────┘
 ```
@@ -238,7 +238,7 @@ Features included in the first release, plus components that are **required** bu
 
 ### 7. File & dataset management
 
-- Upload/download via **MinIO** (local dev) or **AWS S3** (production).
+- Upload/download via Supabase S3 through the file service.
 - Stores: syllabus PDFs, practical manuals, datasets, notebook files, student-uploaded assets (where allowed).
 - Pre-signed URLs for secure, time-limited access.
 
@@ -333,7 +333,7 @@ Student clicks RUN/SUBMIT
 | **Primary database** | PostgreSQL (users, subjects, practicals, submissions, evaluations, RBAC) |
 | **Document store** | MongoDB (execution logs, unstructured metadata) |
 | **Cache & queue** | Redis, BullMQ |
-| **File storage** | MinIO (dev) / AWS S3 (prod) |
+| **File storage** | Supabase S3 through the file service |
 | **Real-time** | Socket.io (WebSockets) |
 | **Code execution** | Docker (+ Kubernetes optional for scale) |
 | **Auth** | JWT, bcrypt |
@@ -356,7 +356,7 @@ Student clicks RUN/SUBMIT
 | **PostgreSQL** | Users, RBAC, subjects, practicals, assessments, submissions, marks |
 | **MongoDB** | Execution job logs (high volume) |
 | **Redis** | Queues, rate limits, JWT blacklist, cache |
-| **S3 / MinIO** | Datasets, PDFs, notebooks, plots |
+| **Supabase S3** | Datasets, PDFs, notebooks, plots |
 
 **Schema update (2026-08-15):** Assessment auto-grade details were moved out of the mixed `submissions` table into a dedicated `assessment_submissions` table to separate concerns and improve query performance. Migration script: `migrations/20260815_separate_assessment_submissions.sql`. See [entities.md](./entities.md#L619) for details.
 
@@ -391,7 +391,7 @@ Student clicks RUN/SUBMIT
 
 ### Local development
 
-- `docker-compose.yml` orchestrates: API, frontend, PostgreSQL, MongoDB, Redis, MinIO, and pre-built execution images.
+- `docker-compose.yml` runs Redis and RabbitMQ only. Run Node.js services and the Vite frontend on the host; PostgreSQL and S3 use the Supabase settings in `.env`.
 - Hot reload for frontend and backend.
 
 ### Production (recommended)
@@ -451,7 +451,8 @@ AI-Practical-Management-System/
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/auth/login` | Login, returns JWT |
-| POST | `/api/auth/register` | Register (admin-controlled) |
+| POST | `/api/auth/register` | Register with email and password as a student |
+| PUT | `/api/auth/profile` | Complete student profile with one batch ID (name optional) |
 | POST | `/api/auth/refresh` | Refresh access token |
 
 ### Practicals & Assessments (Teacher)
@@ -498,7 +499,7 @@ AI-Practical-Management-System/
 - [ ] Submission storage & teacher review
 - [ ] PostgreSQL + MongoDB + Redis setup
 - [ ] WebSocket execution feedback
-- [ ] File upload (MinIO)
+- [ ] File upload (Supabase S3)
 - [ ] Basic teacher analytics
 
 ### Phase 2 — Extended environments
@@ -529,34 +530,55 @@ AI-Practical-Management-System/
 
 ## Getting Started
 
-> Setup instructions will be added as the codebase is scaffolded.
-
 ### Prerequisites
 
 - Node.js 20+
 - Docker Desktop (with Docker Compose)
-- PostgreSQL 16, MongoDB 7, Redis 7 (or use `docker-compose`)
+- A configured `.env` file in the project root
 - Git
 
-### Planned quick start
+### Quick start on Windows
 
-```bash
-# Clone the repository
-git clone https://github.com/<org>/AI-Practical-Management-System.git
-cd AI-Practical-Management-System
+1. Start Docker Desktop and wait until it is ready.
+2. Configure `.env` with the Supabase PostgreSQL/S3 settings and host-accessible service URLs. Set `REDIS_URL=redis://127.0.0.1:6379` and `RABBITMQ_HOST=127.0.0.1` for locally run services.
+3. Double-click `start.bat` in the project root, or run it from PowerShell:
 
-# Copy environment template
-cp .env.example .env
+   ```powershell
+   .\start.bat
+   ```
 
-# Start infrastructure
-docker-compose up -d
+The script starts Redis and RabbitMQ with Docker Compose, then starts the Vite frontend in a separate terminal. It does not start Node.js backend services. Start each required backend in its own terminal, for example:
 
-# Install dependencies & run (once scaffolded)
-cd server && npm install && npm run dev
-cd client && npm install && npm run dev
+```powershell
+npm --prefix services/auth-service run dev
+npm --prefix services/user-service run dev
+npm --prefix services/practicals-service run dev
+npm --prefix services/assessments-service run dev
+npm --prefix services/submission-service run dev
+npm --prefix services/execution-runner run dev
+npm --prefix services/assessment-grader run dev
+npm --prefix services/file-service run dev
+npm --prefix services/mail-service run dev
+npm --prefix services/api-gateway run dev
 ```
 
-### Environment variables (planned)
+Open [http://localhost:5173](http://localhost:5173) after the frontend starts.
+
+Keep the frontend and backend terminals open while using the application. To stop the Docker dependencies, run `docker compose down` from the project root. This preserves their volumes.
+
+### Role and batch setup
+
+Before starting the updated services on a fresh database, apply `migrations/20261029_role_assignments.sql`, `migrations/20261030_users_institution_batch_array.sql`, `migrations/20261031_pending_signup_profiles.sql`, and then `migrations/20261032_activity_batch_assignments.sql` after the base schema, assessment tables, and split submission tables are present. The migrations convert `users.batch_id` to a UUID array, migrate teacher assignments into that array, and remove separate role/user-batch mapping tables. The last two migrations allow new student accounts to temporarily have a NULL `institution_id` and empty batch array, and ensure the activity assignment tables and associated columns exist.
+
+If `20261030_users_institution_batch_array.sql` has already been applied but `assessment_batch_assignments` is missing, apply only `migrations/20261032_activity_batch_assignments.sql`; do not rerun `20261029_role_assignments.sql` against the converted user schema.
+
+The user table stores the role directly in `users.role`; `users.batch_id` is always an array. Students have one batch after completing their profile; newly registered students temporarily have no institution and an empty array. Teachers can have multiple batches, and administrators can have an empty batch array. Public registration asks only for email and password, and every new account starts as a student. Completing a student profile sets the institution from its batch. An admin can assign pending users to an institution by assigning their teacher batches, or promote an enrolled student from **Manage users**.
+
+Public registration asks only for an email and password and creates a student account. Users then complete their profile with one batch ID (name is optional); the institution is derived from that batch. To bootstrap the first admin, configure a strong, temporary `ADMIN_BOOTSTRAP_SECRET` in the backend environment and send a `POST /api/auth/bootstrap-admin` request with that value in the `x-admin-bootstrap-secret` header and a JSON body containing `name`, `email`, `institution_id`, an optional `role` (`admin`, `institution_admin`, or `institutional_admin`), and a password of at least 12 characters. Both institution-admin spellings are accepted; login normalizes them for authorization. The endpoint refuses to create another admin once one exists; remove the bootstrap secret after the initial account is created. After signing in through **Proceed as admin**, assign teacher roles and batches to registered users from **Manage users**.
+
+Teachers and admins must assign at least one batch when creating a practical or assessment. Students see only activities assigned to their registered batch.
+
+### Environment variables
 
 ```env
 # Server
@@ -578,6 +600,9 @@ MINIO_BUCKET=vpl-files
 # Docker
 DOCKER_HOST=unix:///var/run/docker.sock
 EXECUTION_TIMEOUT_MS=30000
+
+# Set only for the one-time initial administrator bootstrap, then remove it.
+ADMIN_BOOTSTRAP_SECRET=
 ```
 
 ---

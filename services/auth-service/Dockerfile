@@ -1,8 +1,9 @@
 FROM node:20-alpine
 WORKDIR /usr/src/app
-COPY package.json package-lock.json* ./
-RUN npm install --production
 COPY . .
-RUN npm run build
+RUN npm install
+RUN npm --prefix services/auth-service install
+RUN npm --prefix services/auth-service run build
+RUN npm prune --omit=dev && npm --prefix services/auth-service prune --omit=dev
 EXPOSE 4010
-CMD ["node","dist/index.js"]
+CMD ["node","services/auth-service/dist/services/auth-service/src/index.js"]

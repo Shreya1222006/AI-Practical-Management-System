@@ -33,10 +33,15 @@ export async function createQuestion(req: Request, res: Response) {
 }
 
 export async function createAssessment(req: Request, res: Response) {
-  const { title, subject_id, description, metadata, question_ids, resources } = req.body;
+  const { title, subject_id, description, metadata, question_ids, resources, batch_ids } = req.body;
   if (!title || !subject_id) return res.status(400).json({ error: 'title and subject_id required' });
   if (!Array.isArray(question_ids) || question_ids.length === 0) {
     return res.status(400).json({ error: 'at least one question_id is required' });
+  }
+  if (!Array.isArray(batch_ids) || batch_ids.length === 0 ||
+      batch_ids.some((batchId: unknown) => typeof batchId !== 'string') ||
+      new Set(batch_ids).size !== batch_ids.length) {
+    return res.status(400).json({ error: 'batch_ids must contain unique batch IDs' });
   }
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (question_ids.some((questionId: unknown) => typeof questionId !== 'string' || !uuidPattern.test(questionId))) {
@@ -46,7 +51,10 @@ export async function createAssessment(req: Request, res: Response) {
     return res.status(400).json({ error: 'question_ids must not contain duplicates' });
   }
   try {
-    const created = await repo.create({ title, subject_id, description, metadata, question_ids, resources });
+    const created = await repo.create(
+      { title, subject_id, description, metadata, question_ids, resources, batch_ids, created_by: req.user!.sub },
+      req.user!
+    );
     // publish event
     if (config.redisUrl) {
       const redis = new IORedis(config.redisUrl);
@@ -61,6 +69,11 @@ export async function createAssessment(req: Request, res: Response) {
     if (err?.message === 'QUESTION_IDS_NOT_FOUND') {
       return res.status(400).json({ error: 'one or more question_ids do not exist' });
     }
+    if (err?.message === 'BATCH_IDS_REQUIRED' || err?.message === 'BATCH_ASSIGNMENT_FORBIDDEN') {
+      return res.status(err.message === 'BATCH_ASSIGNMENT_FORBIDDEN' ? 403 : 400)
+        .json({ error: 'one or more batches are missing or outside your teaching assignment' });
+    }
+    if (err?.message === 'SUBJECT_NOT_FOUND') return res.status(400).json({ error: 'subject not found' });
     res.status(500).json({ error: 'failed' });
   }
 }
@@ -96,9 +109,30 @@ export async function getGradingCases(req: Request, res: Response) {
 export async function listAssessments(req: Request, res: Response) {
   const subject_id = req.query.subject_id as string | undefined;
   try {
-    const list = subject_id ? await repo.findBySubject(subject_id) : await repo.listAll();
+    const list = subject_id ? await repo.findBySubject(subject_id, req.user!) : await repo.listAll(req.user!);
     res.json(list);
   } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'failed' });
+  }
+}
+
+export async function assignAssessmentBatches(req: Request, res: Response) {
+  try {
+    const result = await repo.assignAssessmentBatches(
+      String(req.params.id),
+      req.body?.batch_ids,
+      req.user!
+    );
+    res.json(result);
+  } catch (err: any) {
+    if (err instanceof repo.AssessmentReferenceError) {
+      if (err.message === 'ACTIVITY_NOT_FOUND') return res.status(404).json({ error: 'assessment not found' });
+      if (err.message === 'BATCH_ASSIGNMENT_FORBIDDEN') {
+        return res.status(403).json({ error: 'one or more batches are outside your teaching assignment' });
+      }
+      if (err.message === 'BATCH_IDS_REQUIRED') return res.status(400).json({ error: 'batch_ids must contain unique batch IDs' });
+    }
     console.error(err);
     res.status(500).json({ error: 'failed' });
   }
@@ -107,12 +141,23 @@ export async function listAssessments(req: Request, res: Response) {
 export async function getAssessment(req: Request, res: Response) {
   const  id  = String(req.params.id);
   try {
-    const item = await repo.findById(id);
+    const item = await repo.findById(id, req.user!);
     if (!item) return res.status(404).json({ error: 'not found' });
     res.json(item);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'failed' });
+  }
+}
+
+export async function deleteAssessment(req: Request, res: Response) {
+  try {
+    const archived = await repo.archiveAssessment(String(req.params.id), req.user!);
+    if (!archived) return res.status(404).json({ error: 'not found or outside your permissions' });
+    return res.status(204).end();
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'failed' });
   }
 }
 

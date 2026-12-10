@@ -43,8 +43,10 @@ export async function createSubmission(req: Request, res: Response) {
   if (!(await allowRequest(ip))) return res.status(429).json({ error: 'rate limit exceeded' });
 
   // Destructure expected submission payload fields
-  const { submitter_id, assessment_id, question_id, practical_id, metadata, attachments } = req.body;
-  if (!submitter_id) return res.status(400).json({ error: 'submitter_id required' });
+  const { assessment_id, question_id, practical_id, metadata, attachments } = req.body;
+  const submitter_id = req.user!.sub;
+  if (req.user!.role !== 'student') return res.status(403).json({ error: 'only students can submit work' });
+  if (req.user!.batch_id.length !== 1) return res.status(403).json({ error: 'student account must belong to exactly one batch' });
   if (Boolean(assessment_id) === Boolean(practical_id)) {
     return res.status(400).json({ error: 'exactly one of assessment_id or practical_id is required' });
   }
@@ -52,6 +54,11 @@ export async function createSubmission(req: Request, res: Response) {
   if (practical_id && question_id) return res.status(400).json({ error: 'question_id is only valid for assessment submissions' });
 
   try {
+    const activityAccessible = practical_id
+      ? await repo.studentCanSubmitActivity(req.user!, practical_id, 'practical')
+      : await repo.studentCanSubmitActivity(req.user!, assessment_id, 'assessment', question_id);
+    if (!activityAccessible) return res.status(403).json({ error: 'activity is not assigned to your batch' });
+
     if (practical_id) {
       const lastP = await repo.findLatestBySubmitterPractical(submitter_id, practical_id);
       if (lastP && lastP.created_at) {
@@ -63,17 +70,18 @@ export async function createSubmission(req: Request, res: Response) {
     }
 
     const created = assessment_id
-      ? await repo.createAssessmentSubmission({ submitter_id, assessment_id, question_id, metadata, attachments })
-      : await repo.createPracticalSubmission({ submitter_id, practical_id, metadata, attachments });
+      ? await repo.createAssessmentSubmission({ submitter_id, batch_id: req.user!.batch_id[0], assessment_id, question_id, metadata, attachments })
+      : await repo.createPracticalSubmission({ submitter_id, batch_id: req.user!.batch_id[0], practical_id, metadata, attachments });
 
-    // Publish an event so other services (execution runner, grader) can react.
-    // Uses Redis pub/sub when configured, otherwise falls back to a console log
-    if (config.redisUrl) {
-      const redis = new IORedis(config.redisUrl);
-      await redis.publish('submissions.events', JSON.stringify({ type: 'submission.created', data: created }));
-      redis.disconnect();
-    } else {
-      console.log('submission.created', created.id);
+    // Only assessment submissions enter the execution-and-grading pipeline.
+    if (assessment_id) {
+      if (config.redisUrl) {
+        const redis = new IORedis(config.redisUrl);
+        await redis.publish('submissions.events', JSON.stringify({ type: 'submission.created', data: created }));
+        redis.disconnect();
+      } else {
+        console.log('submission.created', created.id);
+      }
     }
 
     // Return the created submission to the client
@@ -86,19 +94,30 @@ export async function createSubmission(req: Request, res: Response) {
 
 export async function listSubmissions(req: Request, res: Response) {
   try {
-    const submitter_id = req.query.submitter_id as string | undefined;
-    const list = submitter_id ? await repo.findBySubmitter(submitter_id) : await repo.listRecent();
-    res.json(list);
+    res.json(await repo.listAccessible(req.user!));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'failed' });
   }
 }
 
+export async function getTeacherDashboard(req: Request, res: Response) {
+  try {
+    res.json(await repo.teacherDashboard(req.user!));
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'failed to load activity dashboard' });
+  }
+}
+
 export async function getSubmission(req: Request, res: Response) {
   const id = String(req.params.id);
   try {
-    const item = await repo.findById(id);
+    const internalToken = process.env.ASSESSMENT_INTERNAL_TOKEN;
+    const isInternalRequest = internalToken && req.header('x-assessment-internal-token') === internalToken;
+    const item = isInternalRequest
+      ? await repo.findById(id)
+      : await repo.findAccessible(id, req.user!);
     if (!item) return res.status(404).json({ error: 'not found' });
     res.json(item);
   } catch (err) {
